@@ -1,0 +1,35 @@
+<%# SPDX-License-Identifier: GPL-3.0-or-later %>
+<%# Copyright (C) 2026 luci-app-realsync aidawangzero %>
+<div class="cbi-section-descr" style="line-height:1.9">
+  <p><b>热备</b>：每隔「同步周期」秒同步一次，全天候运行，<u>不停止任何服务</u>，适合普通目录。
+  例：周期 2 = 每 2 秒，60 = 每分钟。没有文件变化时不写日志。</p>
+  <p><b>冷备</b>：每隔「同步周期」秒备份一次，<u>只在夜间窗口内执行</u>（见上方全局设置）。
+  填写 Docker 容器名时，会先停止容器、同步完成后再自动启动，适合数据库、PhotoPrism 等。
+  例：82800 ≈ 每天，604800 = 每周。</p>
+  <p><b>新建任务</b>：在下方「同步任务」表格底部输入<b>任务名称</b>（字母、数字、下划线；同时作为日志文件名），点「添加」，
+  然后在新出现的一行里选择模式、填写源目录、目标目录和周期，最后点「保存并应用」。</p>
+  <p style="opacity:.75">提示：源 / 目标目录必须位于独立挂载的磁盘上，否则会拒绝同步（防止备份盘没挂载时写满系统盘）；
+  仅做测试、确实要在系统盘（如 /root）上同步时，请勾选该任务的「允许系统盘路径」。</p>
+</div>
+<script type="text/javascript">
+(function () {
+  function enhance() {
+    var inputs = document.querySelectorAll('input.cbi-section-create-name, input[id^="cbi.cts."]');
+    if (!inputs.length) return false;
+    inputs.forEach(function (inp) {
+      if (inp.getAttribute('data-rs-done')) return;
+      inp.setAttribute('data-rs-done', '1');
+      inp.placeholder = '输入新任务名称（字母/数字/下划线，如 photo），然后点右侧「添加」';
+      var box = (inp.closest && inp.closest('.cbi-section-create')) || inp.parentNode;
+      if (!box || !box.parentNode) return;
+      var t = document.createElement('div');
+      t.style.cssText = 'font-weight:600;margin:6px 0 8px';
+      t.textContent = '新建任务';
+      box.parentNode.insertBefore(t, box);
+    });
+    return true;
+  }
+  if (!enhance()) document.addEventListener('DOMContentLoaded', enhance);
+  window.addEventListener('load', enhance);
+})();
+</script>

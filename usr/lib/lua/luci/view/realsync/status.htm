@@ -1,0 +1,204 @@
+<%# SPDX-License-Identifier: GPL-3.0-or-later %>
+<%# Copyright (C) 2026 luci-app-realsync aidawangzero %>
+<%+header%>
+
+<style>
+	.rs-box   { border: 1px solid rgba(128,128,128,.35); border-radius: 8px; padding: 12px 16px; margin: 0 0 16px; }
+	.rs-bar   { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+	.rs-bar .rs-grow { flex: 1 1 auto; }
+	.rs-table { width: 100%; border-collapse: collapse; }
+	.rs-table th, .rs-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(128,128,128,.25); vertical-align: top; }
+	.rs-path  { font-family: monospace; font-size: 12px; opacity: .8; word-break: break-all; }
+	.rs-badge { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; border: 1px solid currentColor; }
+	.rs-ok    { color: #16a34a; }
+	.rs-bad   { color: #dc2626; }
+	.rs-off   { opacity: .6; }
+	.rs-log   { font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all;
+	            max-height: 420px; overflow: auto; margin: 10px 0 0; padding: 10px;
+	            border: 1px solid rgba(128,128,128,.35); border-radius: 6px; }
+	.rs-empty { opacity: .6; padding: 14px 0; }
+</style>
+
+<h2 name="content">realsync 状态信息</h2>
+<div class="cbi-map-descr">查看服务与各任务的运行情况，并读取任务日志。</div>
+
+<div class="rs-box">
+	<div class="rs-bar">
+		<strong>服务状态：</strong><span id="rs-service" class="rs-badge">…</span>
+		<span class="rs-grow"></span>
+		<label><input type="checkbox" id="rs-auto" checked> 自动刷新（5 秒）</label>
+		<button class="cbi-button cbi-button-action" id="rs-restart" type="button">重启服务</button>
+	</div>
+</div>
+
+<div class="rs-box">
+	<h3 style="margin-top:0">任务</h3>
+	<table class="rs-table">
+		<thead><tr><th>任务</th><th>模式</th><th>状态</th><th>上次冷备成功</th><th>源 → 目标</th><th></th></tr></thead>
+		<tbody id="rs-tasks"></tbody>
+	</table>
+	<div id="rs-none" class="rs-empty" style="display:none">还没有任何任务，请先到「配置信息」里新建。</div>
+</div>
+
+<div class="rs-box">
+	<div class="rs-bar">
+		<strong>任务日志：</strong>
+		<select id="rs-pick"></select>
+		<select id="rs-lines">
+			<option value="100">最近 100 行</option>
+			<option value="200" selected>最近 200 行</option>
+			<option value="500">最近 500 行</option>
+			<option value="2000">最近 2000 行</option>
+		</select>
+		<button class="cbi-button" id="rs-reload" type="button">刷新</button>
+		<span class="rs-grow"></span>
+		<button class="cbi-button cbi-button-negative" id="rs-clear" type="button">清空日志</button>
+	</div>
+	<pre class="rs-log" id="rs-logview">请选择任务</pre>
+</div>
+
+<script type="text/javascript">
+(function () {
+	var API   = '<%=url("admin/services/realsync/api")%>';
+	var TOKEN = '<%=token%>';
+	var MODE_TEXT = { hot: '热备', cold: '冷备' };
+
+	function $(id) { return document.getElementById(id); }
+
+	function qs(params) {
+		var u = new URLSearchParams();
+		Object.keys(params || {}).forEach(function (k) { u.set(k, params[k]); });
+		return u;
+	}
+	function getJSON(path, params) {
+		return fetch(API + '/' + path + '?' + qs(params).toString(), { credentials: 'same-origin' })
+			.then(function (r) { return r.json(); });
+	}
+	function postJSON(path, params) {
+		var body = qs(params);
+		body.set('token', TOKEN);
+		return fetch(API + '/' + path, { method: 'POST', credentials: 'same-origin', body: body })
+			.then(function (r) { return r.json(); });
+	}
+
+	function badge(text) {
+		var el = document.createElement('span');
+		el.className = 'rs-badge ' + (text === '运行中' ? 'rs-ok' : (text === '未启动' ? 'rs-bad' : 'rs-off'));
+		el.textContent = text;
+		return el;
+	}
+	function cell(content, cls) {
+		var td = document.createElement('td');
+		if (cls) td.className = cls;
+		if (content instanceof Node) td.appendChild(content); else td.textContent = content;
+		return td;
+	}
+
+	var current = '';
+
+	function renderTasks(data) {
+		var svc = $('rs-service');
+		svc.textContent = data.service || '未知';
+		svc.className = 'rs-badge ' + (data.service === '运行中' ? 'rs-ok' : 'rs-bad');
+
+		var body = $('rs-tasks');
+		body.textContent = '';
+		var tasks = data.tasks || [];
+		$('rs-none').style.display = tasks.length ? 'none' : '';
+
+		var pick = $('rs-pick');
+		var known = Array.prototype.map.call(pick.options, function (o) { return o.value; }).join('|');
+		var names = tasks.map(function (t) { return t.name; });
+
+		tasks.forEach(function (t) {
+			var tr = document.createElement('tr');
+			var name = document.createElement('strong');
+			name.textContent = t.name;
+			var paths = document.createElement('div');
+			paths.textContent = t.source + '  →  ' + t.dest;
+			if (t.container) {
+				var c = document.createElement('div');
+				c.textContent = '容器: ' + t.container;
+				paths.appendChild(c);
+			}
+			var view = document.createElement('button');
+			view.type = 'button';
+			view.className = 'cbi-button';
+			view.textContent = '看日志';
+			view.addEventListener('click', function () { selectTask(t.name); });
+
+			tr.appendChild(cell(name));
+			tr.appendChild(cell(MODE_TEXT[t.mode] || t.mode));
+			tr.appendChild(cell(badge(t.state)));
+			tr.appendChild(cell(t.mode === 'cold' ? (t.last_ok || '尚未备份') : '—'));
+			tr.appendChild(cell(paths, 'rs-path'));
+			tr.appendChild(cell(view));
+			body.appendChild(tr);
+		});
+
+		if (known !== names.join('|')) {
+			pick.textContent = '';
+			names.forEach(function (n) {
+				var o = document.createElement('option');
+				o.value = n; o.textContent = n;
+				pick.appendChild(o);
+			});
+			if (names.indexOf(current) < 0) current = names[0] || '';
+			pick.value = current;
+			if (current) loadLog();
+		}
+	}
+
+	function loadLog() {
+		current = $('rs-pick').value;
+		if (!current) { $('rs-logview').textContent = '请选择任务'; return; }
+		getJSON('log', { task: current, lines: $('rs-lines').value }).then(function (d) {
+			var view = $('rs-logview');
+			var stick = view.scrollTop + view.clientHeight >= view.scrollHeight - 20;
+			view.textContent = d.error ? d.error : (d.log || '（日志为空）');
+			if (stick) view.scrollTop = view.scrollHeight;
+		});
+	}
+
+	function selectTask(name) {
+		$('rs-pick').value = name;
+		loadLog();
+		$('rs-logview').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+	}
+
+	function refresh() {
+		getJSON('tasks').then(renderTasks);
+	}
+
+	$('rs-reload').addEventListener('click', loadLog);
+	$('rs-pick').addEventListener('change', loadLog);
+	$('rs-lines').addEventListener('change', loadLog);
+
+	$('rs-clear').addEventListener('click', function () {
+		if (!current) return;
+		if (!window.confirm('确定清空任务「' + current + '」的日志吗？')) return;
+		postJSON('clear', { task: current }).then(function (d) {
+			if (!d.ok) window.alert(d.message || '清空失败');
+			loadLog();
+			refresh();
+		});
+	});
+
+	$('rs-restart').addEventListener('click', function () {
+		var btn = this;
+		btn.disabled = true;
+		postJSON('restart').then(function (d) {
+			if (!d.ok) window.alert(d.message || '重启失败');
+			setTimeout(function () { btn.disabled = false; refresh(); loadLog(); }, 2500);
+		});
+	});
+
+	window.setInterval(function () {
+		if ($('rs-auto').checked) { refresh(); loadLog(); }
+	}, 5000);
+
+	refresh();
+})();
+</script>
+
+<%+footer%>

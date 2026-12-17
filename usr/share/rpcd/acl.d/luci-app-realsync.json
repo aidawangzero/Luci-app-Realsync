@@ -1,0 +1,21 @@
+{
+	"luci-app-realsync": {
+		"description": "Grant access to the realsync settings, status and logs",
+		"read": {
+			"uci": [ "realsync" ],
+			"file": {
+				"/var/log/realsync/*": [ "read" ],
+				"/etc/realsync/*": [ "read" ]
+			},
+			"ubus": {
+				"service": [ "list" ]
+			}
+		},
+		"write": {
+			"uci": [ "realsync" ],
+			"file": {
+				"/var/log/realsync/*": [ "write" ]
+			}
+		}
+	}
+}
